@@ -5,6 +5,8 @@ local ADDON, ns = ...
 -- With a warlock healthstone in the bags, "Health Potion" uses the healthstone first and the potion on the next press.
 -- Hunters also get "Pet Food": the WORST food (by the food stat priority) that the current pet's diet allows, so the good
 -- buff food stays for the player.
+-- Warlocks also get character macros "Spellstone" and "Soulstone" (each once its Create spell is known): with the stone
+-- in the bags they use it (spellstone on the main hand weapon, soulstone on yourself), without one they create it.
 -- While leveling, food with an experience bonus beats everything else on the Food macro (and is never fed to the pet);
 -- at max level the bonus is ignored. K.buffFood is the food pick when it gives a buff (for the buff reminder).
 -- "Best" = the user's stat priority list first (attack power, spell power, ...), then the bigger buff, then the bigger
@@ -13,7 +15,8 @@ local ADDON, ns = ...
 local K = ns:NewModule("consumables")
 ns.Consumables = K
 
-K.MACROS = { food = "Food", water = "Water", healthpot = "Health Potion", petfood = "Pet Food" }
+K.MACROS = { food = "Food", water = "Water", healthpot = "Health Potion", petfood = "Pet Food", spellstone = "Spellstone",
+             soulstone = "Soulstone" }
 local KINDS = { "food", "water", "healthpot", "petfood" }
 local KIND_LABEL = { food = "Food", water = "Water", healthpot = "Health potion", petfood = "Pet food" }
 local OLD_MACROS = { food = "MolFood", water = "MolWater" }   -- renamed in place if still around
@@ -301,6 +304,22 @@ local function isHealthstone(link)
     return itemName(link):find("healthstone", 1, true) ~= nil
 end
 
+-- warlock stone macros: word = found in every rank's item name; spell = rank 1 of the Create spell (higher ranks keep it
+-- known); use = the macro lines with the stone in the bags (16 = main hand weapon slot)
+local STONES = {
+    { kind = "spellstone", word = "spellstone", spell = 2362, fallback = "Create Spellstone",
+      use = "/use item:%d\n/use 16", target = "on your main hand weapon" },
+    { kind = "soulstone", word = "soulstone", spell = 693, fallback = "Create Soulstone",
+      use = "/use [@player] item:%d", target = "on yourself" },
+}
+
+local function spellName(id, fallback)
+    local name
+    if C_Spell and C_Spell.GetSpellName then name = C_Spell.GetSpellName(id)
+    elseif GetSpellInfo then name = GetSpellInfo(id) end
+    return name or fallback
+end
+
 -- seconds until the item can be used again; 0 when ready or unknown (a global cooldown does not count)
 local function cooldownLeft(itemID)
     local fn = (C_Container and C_Container.GetItemCooldown) or GetItemCooldown
@@ -354,6 +373,12 @@ end
 
 function K:PetFoodActive()
     return isHunter() and cfg().petfood and cfg().petfood.enabled
+end
+
+local function stoneActive(st)
+    local _, class = UnitClass("player")
+    local knows = (IsPlayerSpell and IsPlayerSpell(st.spell)) or (IsSpellKnown and IsSpellKnown(st.spell))
+    return class == "WARLOCK" and knows and cfg()[st.kind] and cfg()[st.kind].enabled
 end
 
 ----------------------------------------------------------------------
@@ -445,6 +470,8 @@ function K:Scan()
     local ranks = { food = buildRank("food"), water = buildRank("water") }
     local best, bestScore = {}, {}
     local diets = K:PetFoodActive() and petDiets() or nil
+    local stones = {}
+    for _, st in ipairs(STONES) do if stoneActive(st) then stones[#stones + 1] = st end end
     local pending = false
     local seen = {}
     local first, last = bagRange()
@@ -455,6 +482,11 @@ function K:Scan()
             local id = si and si.itemID
             if link and id and not seen[id] then
                 seen[id] = true
+                for _, st in ipairs(stones) do
+                    if not best[st.kind] and itemName(link):find(st.word, 1, true) then
+                        best[st.kind] = { itemID = id, link = link }
+                    end
+                end
                 if cfg().healthpot and cfg().healthpot.enabled and isHealthstone(link) then
                     local text = tooltipText(id, link)
                     if text then
@@ -572,6 +604,39 @@ local function writeMacro(kind, pick, stone)
     lastPick[kind] = id
 end
 
+-- character macros (not shared): use the stone when it is in the bags, otherwise create one
+local function charMacroIndex(name)
+    local first = (MAX_ACCOUNT_MACROS or 120) + 1
+    local _, perChar = GetNumMacros()
+    for i = first, first + (perChar or 0) - 1 do
+        if GetMacroInfo(i) == name then return i end
+    end
+end
+
+local function writeStoneMacro(st, stone)
+    local name = K.MACROS[st.kind]
+    local body = "#showtooltip\n" .. (stone and st.use:format(stone.itemID) or ("/cast " .. spellName(st.spell, st.fallback)))
+    local idx = charMacroIndex(name)
+    if idx then
+        if GetMacroBody(idx) ~= body then EditMacro(idx, name, nil, body) end
+    else
+        local _, perChar = GetNumMacros()
+        if (perChar or 0) >= (MAX_CHARACTER_MACROS or 18) then
+            if not K.warnedCharFull then
+                K.warnedCharFull = true
+                ns:Print("Character macro slots are full - delete one to let Modern UI create the " .. name .. " macro.")
+            end
+            return
+        end
+        CreateMacro(name, "INV_Misc_QuestionMark", body, true)
+    end
+    local id = stone and stone.itemID or nil
+    if cfg().announce and lastPick[st.kind] ~= id then
+        ns:Print(string.format("%s macro: %s", name, stone and (stone.link .. " " .. st.target) or ("create a " .. st.word)))
+    end
+    lastPick[st.kind] = id
+end
+
 function K:Update()
     if not ns.db then return end
     if not cfg().enabled then K.buffFood = nil; return end
@@ -599,6 +664,12 @@ function K:Update()
                 if not ok then geterrorhandler()(err) end
             end
         end
+        for _, st in ipairs(STONES) do
+            if stoneActive(st) then
+                local ok, err = pcall(writeStoneMacro, st, best[st.kind])
+                if not ok then geterrorhandler()(err) end
+            end
+        end
         if pending then K:Queue(1.5) end   -- item data still arriving
     end)
 end
@@ -622,6 +693,9 @@ function K:Debug(verbose)
         ns:Print(string.format("%s: %s", kind, p and p.link or "none"))
     end
     ns:Print("healthstone: " .. (best.healthstone and best.healthstone.link or "none"))
+    for _, st in ipairs(STONES) do
+        if stoneActive(st) then ns:Print(st.kind .. ": " .. (best[st.kind] and best[st.kind].link or "none")) end
+    end
     if isHunter() then
         local d = petDiets()
         local names = {}
@@ -665,6 +739,7 @@ end
 function K:Init()
     ns:On("BAG_UPDATE_DELAYED", function() K:Queue(0.5) end)
     ns:On("PLAYER_LEVEL_UP", function() K:Queue(1) end)
+    ns:On("LEARNED_SPELL_IN_TAB", function() K:Queue(1) end)   -- a Create stone spell just trained
     ns:On("UNIT_PET", function(_, unit)
         if (unit == nil or unit == "player") and ns.db and isHunter() then K:Queue(1) end
     end)
