@@ -58,6 +58,8 @@ local BUFFS = {
           bagItem = { 5512, 19004, 19005, 5511, 19006, 19007, 5509, 19008, 19009, 5510, 19010, 19011,
                       9421, 19012, 19013, 22103, 22104, 22105 },   -- every rank, with the Improved Healthstone ones
           fallback = "Create Healthstone" },
+        -- the talent: shown only once it is learned; any of the sacrifice buffs (Imp, Voidwalker, Succubus, Felhunter) counts
+        { spells = { 18788 }, also = { 18789, 18790, 18791, 18792 }, selfOnly = true, fallback = "Demonic Sacrifice" },
     },
     ROGUE = {
         { spells = { 2842 }, weapon = "both", selfOnly = true, label = "Poison", fallback = "Poisons" },
