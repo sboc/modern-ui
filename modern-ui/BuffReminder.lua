@@ -4,8 +4,8 @@ local UI = ns.UI
 -- Buff reminder: an icon per buff of your class that is missing or about to run out, on yourself and (optionally)
 -- on party / raid members in range. Party and raid checks are off by default. Only for buffs you know; each one
 -- can be switched off in the options. Other units' auras can be unreadable on this client: a unit whose auras
--- cannot be read is skipped, never reported as "missing". Hidden in combat, while dead, while resting (inn, city)
--- and while fishing (plus a few seconds after each cast, so it does not flash up between casts).
+-- cannot be read is skipped, never reported as "missing". Hidden in combat, while dead, while resting (inn, city),
+-- during a boss encounter and while fishing (plus a few seconds after each cast, so it does not flash up between casts).
 -- One more row for food: you are not Well Fed while the Food macro's pick gives a buff (ns.Consumables.buffFood).
 -- Custom reminders (buffreminder.custom, added in the options by spell id or buff name): checked on you only, shown
 -- whether or not you know a spell for them (elixirs, scrolls, other classes' buffs).
@@ -339,13 +339,24 @@ local function snoozed(key, text)
     return true
 end
 
+-- true while the client hides aura data (boss encounter, combat on clients with secret auras). The encounter starts
+-- a moment before you are in combat: the reads come back empty then, which would show every buff as missing
+local function aurasRestricted()
+    if IsEncounterInProgress and IsEncounterInProgress() then return true end
+    if C_Secrets and C_Secrets.ShouldAurasBeSecret then
+        local ok, r = pcall(C_Secrets.ShouldAurasBeSecret)
+        return ok and (ns.IsSecret(r) or r == true)
+    end
+    return false
+end
+
 local function refresh()
     if not frame then return end
     local c = cfg()
     local list = {}
     for _, e in ipairs(resolve()) do list[#list + 1] = e end
     for _, e in ipairs(resolveCustom()) do list[#list + 1] = e end
-    if not c.enabled or UnitAffectingCombat("player") or UnitIsDeadOrGhost("player")
+    if not c.enabled or UnitAffectingCombat("player") or aurasRestricted() or UnitIsDeadOrGhost("player")
        or (IsResting and IsResting()) or fishing() then
         frame:Hide()
         return
@@ -468,7 +479,7 @@ local function build()
     end)
     for _, e in ipairs({ "GROUP_ROSTER_UPDATE", "PLAYER_ENTERING_WORLD", "SPELLS_CHANGED",
                          "PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED", "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST",
-                         "PLAYER_UPDATE_RESTING" }) do
+                         "PLAYER_UPDATE_RESTING", "ENCOUNTER_START", "ENCOUNTER_END" }) do
         ns:On(e, refresh)
     end
     ns:On("UNIT_SPELLCAST_CHANNEL_START", function(_, unit) if unit == "player" then refresh() end end)
