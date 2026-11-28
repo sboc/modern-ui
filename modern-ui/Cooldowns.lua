@@ -22,6 +22,7 @@ CD.viewers = VIEWERS
 local OVERLAY_ATLAS, OVERLAY_FILE = "UI-HUD-CoolDownManager-IconOverlay", 6707800
 
 local holders = {}
+local NONE = {}
 local hooked = {}
 local started = false
 local skinQueued, placeQueued = false, false
@@ -96,6 +97,149 @@ local function requestSkin()
     if skinQueued then return end
     skinQueued = true
     C_Timer.After(0, function() skinQueued = false; skinAll() end)
+end
+
+----------------------------------------------------------------------
+-- Recast highlight
+----------------------------------------------------------------------
+-- A border on an Essential / Utility icon whose spell puts a debuff on the target (its cooldown info has an aura
+-- that is not on yourself, and the spell is harmful: Soulstone has a non-self aura too) while an enemy is targeted
+-- and the debuff is missing from it (recastGone) or has recastSeconds or less left (recastExpiring).
+-- Your debuffs on the target are read once per update (HARMFUL|PLAYER, so only your own count) and matched to the
+-- icon's spells (base, override and the linked ranks); the viewer item's own aura data is used when it has some.
+-- A secret spell id or expiry time (combat on some clients) means "cannot tell": no border then.
+local RECAST_VIEWERS = { "EssentialCooldownViewer", "UtilityCooldownViewer" }
+local RECAST_COLOR = { 1, 0.5, 0 }
+-- debuff spells that are no rotation to keep up (crowd control): never highlighted
+local RECAST_SKIP = {
+    [5484] = true, [17928] = true,   -- Howl of Terror
+}
+
+local function harmful(id)
+    if not id then return false end
+    if C_Spell and C_Spell.IsSpellHarmful then
+        local ok, r = pcall(C_Spell.IsSpellHarmful, id)
+        if ok and not ns.IsSecret(r) then return r and true or false end
+    end
+    if IsHarmfulSpell and GetSpellInfo then
+        local name = GetSpellInfo(id)
+        if name then return IsHarmfulSpell(name) and true or false end
+    end
+    return true   -- no way to ask: the cooldown info alone decides
+end
+
+-- your debuffs on the target: spell id -> aura, plus true when one of them could not be read
+local function targetDebuffs()
+    local list, unreadable = {}, false
+    for i = 1, 40 do
+        local a = ns.GetAuraAt("target", i, "HARMFUL|PLAYER", false)
+        if not a then break end
+        local id = a.spellId
+        if ns.IsSecret(id) or not id then unreadable = true else list[id] = a end
+    end
+    return list, unreadable
+end
+
+local function findDebuff(info, debuffs)
+    for _, id in ipairs(info.linkedSpellIDs or NONE) do
+        if debuffs[id] then return debuffs[id] end
+    end
+    return debuffs[info.overrideSpellID or 0] or debuffs[info.spellID or 0]
+end
+
+local function needsRecast(item, c, now, debuffs, unreadable)
+    local info = item:GetCooldownInfo()
+    if not (info and info.hasAura and not info.selfAura) then return false end
+    if item.CanUseAuraForDisplay and not item:CanUseAuraForDisplay() then return false end
+    if RECAST_SKIP[info.spellID] or not harmful(info.spellID) then return false end
+    local aura = item:GetAuraDataUnit() == "target" and item:GetAuraDataCached() or findDebuff(info, debuffs)
+    if not aura then return c.recastGone and not unreadable end
+    local exp = aura.expirationTime
+    if ns.IsSecret(exp) or not exp or exp == 0 then return false end   -- unreadable, or no expiry
+    local left = exp - now
+    if left <= 0 then return c.recastGone end
+    return c.recastExpiring and left <= c.recastSeconds
+end
+
+local function setRecast(item, on)
+    if on and not item.molRecast then
+        local f = CreateFrame("Frame", nil, item)
+        f:SetAllPoints(type(item.Icon) == "table" and item.Icon or item)
+        f:EnableMouse(false)
+        UI.AddBorder(f, 2, RECAST_COLOR[1], RECAST_COLOR[2], RECAST_COLOR[3], 1, "OVERLAY")
+        item.molRecast = f
+    end
+    local f = item.molRecast
+    if not f then return end
+    if on then f:SetFrameLevel(item:GetFrameLevel() + 6) end   -- above the skin's border
+    f:SetShown(on)
+end
+
+local function updateRecast()
+    local c = cfg()
+    local on = c.enabled and (c.recastGone or c.recastExpiring)
+        and UnitExists("target") and UnitCanAttack("player", "target") and not UnitIsDeadOrGhost("target")
+    local now = GetTime()
+    local debuffs, unreadable
+    if on then debuffs, unreadable = targetDebuffs() end
+    for _, name in ipairs(RECAST_VIEWERS) do
+        local viewer = _G[name]
+        if viewer then
+            eachItem(viewer, function(item)
+                local show = false
+                if on then
+                    local ok, r = pcall(needsRecast, item, c, now, debuffs, unreadable)
+                    show = ok and r or false
+                end
+                if show or item.molRecast then setRecast(item, show) end
+            end)
+        end
+    end
+end
+
+-- /mui cdm: what each Essential / Utility icon tells the recast highlight
+function CD:DebugRecast()
+    local function s(v)
+        if ns.IsSecret(v) then return "secret" end
+        if type(v) == "table" then
+            local t = {}
+            for _, x in ipairs(v) do t[#t + 1] = s(x) end
+            return "{" .. table.concat(t, ",") .. "}"
+        end
+        return tostring(v)
+    end
+    local c = cfg()
+    local debuffs, unreadable = targetDebuffs()
+    local ids = {}
+    for id, a in pairs(debuffs) do
+        local exp = a.expirationTime
+        local left = (ns.IsSecret(exp) and "secret") or ((exp or 0) == 0 and "no expiry")
+            or string.format("%.1fs", exp - GetTime())
+        ids[#ids + 1] = id .. "=" .. left
+    end
+    ns:Print("my debuffs on target: " .. (#ids > 0 and table.concat(ids, " ") or "none") .. (unreadable and " (some unreadable)" or ""))
+    ns:Print(string.format("recast: enabled=%s gone=%s expiring=%s secs=%s target=%s canAttack=%s dead=%s",
+        s(c.enabled), s(c.recastGone), s(c.recastExpiring), s(c.recastSeconds), s(UnitExists("target")),
+        s(UnitCanAttack("player", "target")), s(UnitIsDeadOrGhost("target"))))
+    for _, name in ipairs(RECAST_VIEWERS) do
+        local viewer = _G[name]
+        local n = 0
+        if viewer then
+            eachItem(viewer, function(item)
+                n = n + 1
+                local info = item.GetCooldownInfo and item:GetCooldownInfo() or item.cooldownInfo
+                local aura = item.auraDataCached
+                local ok, r = pcall(needsRecast, item, c, GetTime(), debuffs, unreadable)
+                ns:Print(string.format("%s #%d: spell=%s hasAura=%s selfAura=%s harmful=%s linked=%s flags=%s canAura=%s | auraUnit=%s aura=%s auraSpell=%s exp=%s | fromAura=%s | recast=%s %s",
+                    name:gsub("CooldownViewer", ""), n, s(info and info.spellID), s(info and info.hasAura),
+                    s(info and info.selfAura), s(harmful(info and info.spellID)), s(info and info.linkedSpellIDs), s(info and info.flags),
+                    s(item.CanUseAuraForDisplay and item:CanUseAuraForDisplay()), s(item.auraDataUnit),
+                    s(aura ~= nil), s(aura and aura.spellId), s(aura and aura.expirationTime), s(item.wasSetFromAura),
+                    s(ok), s(r)))
+            end)
+        end
+        if n == 0 then ns:Print(name .. ": " .. (viewer and "no active icons" or "not found")) end
+    end
 end
 
 ----------------------------------------------------------------------
@@ -214,6 +358,14 @@ function CD:Start()
         if acc < 0.5 then return end
         acc = 0
         if ns.db and ns.db.cooldowns.enabled then hookViewers(); enforce() end
+    end)
+    -- recast highlight: a tenth of a second, so the expiry border comes on close to the set time
+    local rc, racc = CreateFrame("Frame"), 0
+    rc:SetScript("OnUpdate", function(_, e)
+        racc = racc + e
+        if racc < 0.1 then return end
+        racc = 0
+        if ns.db then updateRecast() end
     end)
     ns:On("PLAYER_SPECIALIZATION_CHANGED", requestPlace)
     ns:On("TRAIT_CONFIG_UPDATED", requestSkin)

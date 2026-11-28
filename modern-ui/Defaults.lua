@@ -150,6 +150,8 @@ ns.defaults = {
     },
     cooldowns = {
         enabled = true, skin = true, borders = true, zoom = true,
+        -- border on Essential / Utility icons of your debuffs on an enemy target: missing, or recastSeconds or less left
+        recastGone = true, recastExpiring = true, recastSeconds = 3,
         viewers = {
             essential = merge(viewerBase, { scale = 0.85 }),
             utility = merge(viewerBase, { scale = 0.7 }),

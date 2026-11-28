@@ -731,6 +731,12 @@ local function cooldownOptions()
         Check("cooldowns.skin", "Skin icons (square, no ring art)"),
         Check("cooldowns.zoom", "Crop icon edges"),
         Check("cooldowns.borders", "Draw icon borders"),
+        Header("Recast highlight"),
+        Check("cooldowns.recastGone", "Highlight a debuff spell when its debuff is missing from the target"),
+        Check("cooldowns.recastExpiring", "Highlight a debuff spell when its debuff is about to run out"),
+        Range("cooldowns.recastSeconds", "Seconds before it runs out", 1, 10, 0.5,
+              function(v) return string.format("%.1f s", v) end),
+        Text("Orange border on Essential and Utility icons, only for your own debuffs on an enemy target. If the client hides how long a debuff has left (in combat on some clients), only the missing highlight works."),
     }
     for _, v in ipairs(ns.Cooldowns.viewers) do
         local b = "cooldowns.viewers." .. v.key

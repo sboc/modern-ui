@@ -810,6 +810,8 @@ SlashCmdList["MODERNUI"] = function(msg)
         ns.Mover:Lock()
     elseif cmd == "tracker" and ns.Tracker and ns.Tracker.Debug then
         ns.Tracker:Debug()
+    elseif cmd == "cdm" and ns.Cooldowns and ns.Cooldowns.DebugRecast then
+        ns.Cooldowns:DebugRecast()
     elseif cmd == "bags" and ns.MenuBars and ns.MenuBars.DebugBags then
         ns.MenuBars:DebugBags()
     elseif cmd == "auras" then
