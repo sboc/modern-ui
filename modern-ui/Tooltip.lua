@@ -197,17 +197,21 @@ local function amount(text, clause, kind, p, q, n)
     end
     local rest = after:lower()
     local every = tonumber(rest:match("every (%d+%.?%d*) sec")) or ((rest:find("each second") or rest:find("every second")) and 1)
-    if not every then return n end
+    if not every then
+        local over = rest:match("^[^%d]-over (%d+%.?%d*) sec")   -- "822 Shadow damage over 18 sec"
+        return n, tonumber(over)
+    end
     local dur = durationIn(after) or durationIn(text)
-    return (dur and every > 0) and n * dur / every or 0
+    return (dur and every > 0) and n * dur / every or 0, dur
 end
 
--- returns total damage, total healing in a spell description
+-- returns total damage, total healing in a spell description, then the periodic part of each (included in the
+-- totals) and the longest periodic duration
 local function spellAmounts(desc)
     local text = desc:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("[\r\n]+", ". ")
     text = text:gsub("(%d),(%d%d%d)", "%1%2")
     text = text:gsub("(%d+%.?%d*) to (%d+%.?%d*)", function(a, b) return tostring((tonumber(a) + tonumber(b)) / 2) end)
-    local damage, healing = 0, 0
+    local damage, healing, dotDamage, dotHealing, dotDur = 0, 0, 0, 0, 0
     for sentence in text:gsub("(%d)%.(%d)", "%1\1%2"):gmatch("[^%.]+") do
         sentence = sentence:gsub("\1", ".")
         local kind
@@ -216,13 +220,17 @@ local function spellAmounts(desc)
             if low:find("heal") then kind = "heal" elseif low:find("damage") then kind = "damage" end
             if kind and not (low:find("attacker") or low:find("repeated")) then
                 for p, n, q in clause:gmatch("()(%d+%.?%d*)()") do
-                    local v = amount(text, clause, kind, p, q, tonumber(n))
+                    local v, dur = amount(text, clause, kind, p, q, tonumber(n))
                     if kind == "heal" then healing = healing + v else damage = damage + v end
+                    if dur and v > 0 then
+                        if kind == "heal" then dotHealing = dotHealing + v else dotDamage = dotDamage + v end
+                        dotDur = math.max(dotDur, dur)
+                    end
                 end
             end
         end
     end
-    return damage, healing
+    return damage, healing, dotDamage, dotHealing, dotDur
 end
 
 local function manaCost(spellID)
@@ -235,27 +243,124 @@ local function manaCost(spellID)
     end
 end
 
--- spell tooltips (spellbook, action bars, ...): damage / healing per mana, and the spell ID (for the options that
--- take one: custom buff reminders, kept spell ranks)
+-- cast time in seconds: the client's cast time (talents and haste included); a channel takes the duration its
+-- description gives ("over 5 sec", "lasts 5 sec"); never under the 1.5 sec global cooldown
+local GCD = 1.5
+local function isChanneled(tooltip, data)
+    local word = _G.SPELL_CAST_CHANNELED or "Channeled"
+    local function match(t) return type(t) == "string" and not ns.IsSecret(t) and t == word end
+    if type(data.lines) == "table" then
+        for _, l in ipairs(data.lines) do
+            if type(l) == "table" and (match(l.leftText) or match(l.rightText)) then return true end
+        end
+    end
+    local name = tooltip.GetName and tooltip:GetName()
+    if not name then return end
+    for i = 1, math.min(tooltip:NumLines() or 0, 6) do
+        for _, side in ipairs({ "TextLeft", "TextRight" }) do
+            local fs = _G[name .. side .. i]
+            if fs and match(fs:GetText()) then return true end
+        end
+    end
+end
+
+local function castSeconds(tooltip, data, spellID, desc)
+    local ms
+    if C_Spell and C_Spell.GetSpellInfo then
+        local i = C_Spell.GetSpellInfo(spellID)
+        ms = i and i.castTime
+    elseif _G.GetSpellInfo then
+        ms = select(4, _G.GetSpellInfo(spellID))
+    end
+    if type(ms) ~= "number" or ns.IsSecret(ms) then return end
+    local t, channel = ms / 1000, false
+    if t <= 0 and isChanneled(tooltip, data) then
+        local text = desc:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+        local n, unit = text:match("over (%d+%.?%d*) (%a+)")
+        t = (n and seconds(tonumber(n), unit)) or durationIn(text) or 0
+        channel = t > 0
+    end
+    return math.max(t, GCD), channel
+end
+
+-- Expected damage / healing per second with your stats: the description already counts spell power (and the
+-- client's spell modifiers), so this adds crit (x1.5, periodic ticks included) and, for damage, hit against your target's
+-- level (your own level without one). The direct part counts per second of cast time, the periodic part per second
+-- of its duration (Curse of Agony: 639 over 24 sec is ~27 a second).
+local SCHOOLS = { holy = 2, fire = 3, nature = 4, frost = 5, shadow = 6, arcane = 7 }
+
+local function stat(fn, ...)
+    local f = _G[fn]
+    local v = f and f(...)
+    return (type(v) == "number" and not ns.IsSecret(v)) and v or 0
+end
+
+local function hitChance()
+    local diff = 0
+    if _G.UnitExists("target") and _G.UnitCanAttack("player", "target") then
+        local t, me = _G.UnitLevel("target"), _G.UnitLevel("player")
+        if not (ns.IsSecret(t) or ns.IsSecret(me)) then diff = (t <= 0) and 3 or (t - me) end
+    end
+    local base = diff <= 2 and (96 - diff) or (94 - 11 * (diff - 2))
+    return math.min(99, math.max(1, base + stat("GetSpellHitModifier"))) / 100
+end
+
+-- returns the expected damage and healing per second (0 when there is none) and the stats they used
+local function expected(desc, amounts, secs, channel)
+    local damage, healing, dotDamage, dotHealing, dur = unpack(amounts)
+    if channel then dotDamage, dotHealing, dur = damage, healing, secs end
+    if not (dur > 0) then dur = secs end
+    local dmg, heal, info = 0, 0, nil
+    local school
+    for w in desc:lower():gmatch("(%a+) damage") do school = school or SCHOOLS[w] end
+    if damage > 0 and school then
+        local crit, hit = stat("GetSpellCritChance", school) / 100, hitChance()
+        dmg = hit * (1 + crit * 0.5) * ((damage - dotDamage) / secs + dotDamage / dur)
+        info = ("%.1f%% crit, %d%% hit"):format(crit * 100, hit * 100 + 0.5)
+    end
+    if healing > 0 then
+        local crit = math.max(stat("GetSpellCritChance", 2), stat("GetSpellCritChance", 4)) / 100
+        heal = (1 + crit * 0.5) * ((healing - dotHealing) / secs + dotHealing / dur)
+        info = info or ("%.1f%% crit"):format(crit * 100)
+    end
+    return dmg, heal, info
+end
+
+-- spell tooltips (spellbook, action bars, ...): damage / healing per mana and per second of casting, and the spell
+-- ID (for the options that take one: custom buff reminders, kept spell ranks)
 local function onSpell(tooltip, data)
     local c = ns.db and cfg()
-    if not (c and c.enabled and (c.perMana or c.spellID)) or type(data) ~= "table" then return end
+    if not (c and c.enabled and (c.perMana or c.expected or c.spellID)) or type(data) ~= "table" then return end
     if tooltip.IsForbidden and tooltip:IsForbidden() then return end
     local id = data.id
     if type(id) ~= "number" or ns.IsSecret(id) then return end
-    if c.perMana then pcall(function()
-        local cost = manaCost(id)
-        if not cost then return end
+    if c.perMana or c.expected then pcall(function()
         local getDesc = (C_Spell and C_Spell.GetSpellDescription) or _G.GetSpellDescription
         local desc = getDesc and getDesc(id)
         if type(desc) ~= "string" or ns.IsSecret(desc) or desc == "" then return end
-        local damage, healing = spellAmounts(desc)
-        local parts = {}
-        if damage > 0 then parts[#parts + 1] = ("DPM: %.2f"):format(damage / cost) end
-        if healing > 0 then parts[#parts + 1] = ("HPM: %.2f"):format(healing / cost) end
-        if #parts == 0 then return end
+        local amounts = { spellAmounts(desc) }
+        local damage, healing = amounts[1], amounts[2]
+        if damage <= 0 and healing <= 0 then return end
         local a = UI.colors.accent
+        local parts = {}
+        local cost = c.perMana and manaCost(id)
+        if cost then
+            if damage > 0 then parts[#parts + 1] = ("DPM: %.2f"):format(damage / cost) end
+            if healing > 0 then parts[#parts + 1] = ("HPM: %.2f"):format(healing / cost) end
+        end
+        local info
+        if c.expected then
+            local secs, channel = castSeconds(tooltip, data, id, desc)
+            if secs then
+                local dmg, heal
+                dmg, heal, info = expected(desc, amounts, secs, channel)
+                if dmg > 0 then parts[#parts + 1] = ("Expected DPS: %.1f"):format(dmg) end
+                if heal > 0 then parts[#parts + 1] = ("Expected HPS: %.1f"):format(heal) end
+            end
+        end
+        if #parts == 0 then return end
         tooltip:AddLine(table.concat(parts, "   "), a[1], a[2], a[3])
+        if info then tooltip:AddLine("(" .. info .. ")", 0.6, 0.6, 0.65) end
     end) end
     if c.spellID then pcall(tooltip.AddLine, tooltip, "Spell ID: " .. id, 0.6, 0.6, 0.65) end
     pcall(tooltip.Show, tooltip)
