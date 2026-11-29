@@ -96,13 +96,14 @@ local function createBar(key, label)
         local c = cfgOf(self.key)
         if self.data then self.text:SetText(textFor(self.key, self.data)) end
         if c.text == "HOVER" then self.text:Show() end
+        if not c.tooltip then return end
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:SetText(self.label or "")
         if self.data then GameTooltip:AddLine(textFor(self.key, self.data), 1, 1, 1) end
         GameTooltip:Show()
     end)
     f:SetScript("OnLeave", function(self)
-        GameTooltip:Hide()
+        if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
         if cfgOf(self.key).text == "HOVER" then self.text:Hide() end
     end)
     f.label = label

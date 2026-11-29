@@ -475,7 +475,8 @@ local function dataBarOptions(key, label)
         Range(b .. ".height", "Height", 4, 30, 1, px),
         Range(b .. ".scale", "Scale", 0.5, 2, 0.05, x2),
         Range(b .. ".alpha", "Opacity", 0.1, 1, 0.05, pct),
-        Select(b .. ".text", "Text", TEXT_MODES),
+        Select(b .. ".text", "Text in the bar", TEXT_MODES),
+        Check(b .. ".tooltip", "Show a tooltip on mouseover"),
     }
     if key == "xp" then
         o[#o + 1] = Header("Blizzard bar")

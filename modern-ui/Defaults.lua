@@ -122,8 +122,8 @@ ns.defaults = {
     },
     databars = {
         hideBlizzard = true,
-        xp = { enabled = true, width = 620, height = 5, scale = 1, alpha = 1, text = "HOVER" },
-        rep = { enabled = true, width = 620, height = 5, scale = 1, alpha = 1, text = "HOVER" },
+        xp = { enabled = true, width = 620, height = 5, scale = 1, alpha = 1, text = "HOVER", tooltip = true },
+        rep = { enabled = true, width = 620, height = 5, scale = 1, alpha = 1, text = "HOVER", tooltip = true },
     },
     chat = {
         enabled = true, skin = true, bgAlpha = 0.88, move = true, width = 500, height = 220,
