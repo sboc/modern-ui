@@ -1398,44 +1398,6 @@ end
 
 function UF:GetFrame(key) return byKey[key] end
 
--- /mui auras: what the engine aura rows of the target frame look like
-function UF:AuraDebug()
-    local f = byKey.target
-    ns:Print(string.format("engine auras supported=%s createError=%s", tostring(ns.Auras and ns.Auras.Supported()),
-        tostring(ns.Auras and ns.Auras.errored)))
-    if not f then ns:Print("no target frame") return end
-    ns:Print(string.format("target frame: engineAuras=%s shown=%s unit=%s", tostring(f.engineAuras), tostring(f:IsShown()), tostring(f.unit)))
-    local restricted = "n/a"
-    if C_Secrets and C_Secrets.ShouldAurasBeSecret then
-        local ok, r = pcall(C_Secrets.ShouldAurasBeSecret)
-        restricted = ok and ((issecretvalue and issecretvalue(r)) and "secret" or tostring(r)) or "error"
-    end
-    ns:Print("ShouldAurasBeSecret=" .. restricted .. " inCombat=" .. tostring(InCombatLockdown()))
-    local function num(v) return (v ~= nil and not (issecretvalue and issecretvalue(v))) and string.format("%.0f", v) or "?" end
-    for _, field in ipairs({ "auraTop", "auraBottom" }) do
-        local c = f[field]
-        if c then
-            local ok, p1, rel, p2, x, y = pcall(c.GetPoint, c, 1)
-            ns:Print(string.format("%s: shown=%s size=%sx%s alpha=%s level=%s keys=%s point=%s->%s/%s %s,%s", field,
-                tostring(c:IsShown()), num(c:GetWidth()), num(c:GetHeight()), num(c:GetAlpha()), num(c:GetFrameLevel()),
-                table.concat(c.molKeys or {}, ","), tostring(p1), tostring(rel and rel.GetName and rel:GetName()),
-                tostring(p2), num(x), num(y)))
-            local n = 0
-            for _, k in ipairs({ c:GetChildren() }) do
-                n = n + 1
-                if n <= 3 then
-                    local okp, kp, _, kr, kx, ky = pcall(k.GetPoint, k, 1)
-                    ns:Print(string.format("  button %d: size=%sx%s alpha=%s point=%s %s,%s", n, num(k:GetWidth()), num(k:GetHeight()),
-                        num(k:GetAlpha()), tostring(okp and kp), num(kx), num(ky)))
-                end
-            end
-            ns:Print("  children=" .. n)
-        else
-            ns:Print(field .. ": none")
-        end
-    end
-end
-
 function UF:Init()
     if not ns.db.unitframes.enabled then return end
     self:Start()

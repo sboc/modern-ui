@@ -850,65 +850,6 @@ function onEvent(_, event, unit)
     if f and h then pcall(h, f) end
 end
 
--- /mui plates: what is on the target's nameplate (Blizzard pieces still visible = the "second plate")
-function NP:Debug()
-    local function n(v) return (v ~= nil and not (issecretvalue and issecretvalue(v))) and string.format("%.2f", v) or "?" end
-    local function b(v) return (v ~= nil and not (issecretvalue and issecretvalue(v))) and tostring(v) or "?" end
-    local plate = C_NamePlate and C_NamePlate.GetNamePlateForUnit("target")
-    if not plate then ns:Print("no nameplate for your target (target something with a visible plate)") return end
-    local uf = plate.UnitFrame
-    local f = plate.molFrame
-    local function call(fn, ...)
-        if not fn then return "nil-api" end
-        local ok, v = pcall(fn, ...)
-        if not ok then return "error" end
-        return b(v)
-    end
-    local unit = plate.namePlateUnitToken or "target"
-    ns:Print(string.format("unit %s player=%s controlled=%s canAttack=%s guid=%s forbidden=%s isPet=%s enemy=%s",
-        tostring(unit), call(UnitIsPlayer, unit), call(UnitPlayerControlled, unit), call(UnitCanAttack, "player", unit),
-        call(UnitGUID, unit), b(plate.IsForbidden and plate:IsForbidden()), tostring(isPet(unit)), tostring(isEnemy(unit))))
-    ns:Print(string.format("plate %s alpha=%s | ours: %s shown=%s alpha=%s scale=%s | uf owned=%s",
-        tostring(plate.GetName and plate:GetName()), n(plate:GetAlpha()), tostring(f ~= nil),
-        b(f and f:IsShown()), n(f and f:GetAlpha()), n(f and f:GetScale()), tostring(uf and owned[uf])))
-    if uf then
-        ns:Print(string.format("UnitFrame alpha=%s shown=%s", n(uf:GetAlpha()), b(uf:IsShown())))
-        local i = 0
-        for _, c in ipairs({ uf:GetChildren() }) do
-            i = i + 1
-            local okn, name = pcall(function() return c:GetName() end)
-            ns:Print(string.format("  child %d %s alpha=%s eff=%s shown=%s ignoreParent=%s", i,
-                tostring(okn and name or c:GetObjectType()), n(c:GetAlpha()), n(c:GetEffectiveAlpha()), b(c:IsShown()),
-                b(c.IsIgnoringParentAlpha and c:IsIgnoringParentAlpha())))
-        end
-        local r = 0
-        for _, reg in ipairs({ uf:GetRegions() }) do
-            r = r + 1
-            local ok, line = pcall(function()
-                return string.format("  region %d %s alpha=%s eff=%s shown=%s", r, reg:GetObjectType(),
-                    n(reg:GetAlpha()), n(reg:GetEffectiveAlpha()), b(reg:IsShown()))
-            end)
-            if ok then ns:Print(line) end
-        end
-    end
-    for i, c in ipairs({ plate:GetChildren() }) do
-        local okn, name = pcall(function() return c:GetName() end)
-        local tag = (c == uf and " [Blizzard UnitFrame]") or (c == f and " [ours]") or ""
-        local okp, p1, rel, p2, x, y = pcall(c.GetPoint, c, 1)
-        ns:Print(string.format("  plate child %d %s%s size=%sx%s alpha=%s eff=%s shown=%s lvl=%s kids=%d regions=%d point=%s", i,
-            tostring(okn and name or c:GetObjectType()), tag, n(c:GetWidth()), n(c:GetHeight()), n(c:GetAlpha()),
-            n(c:GetEffectiveAlpha()), b(c:IsShown()), n(c:GetFrameLevel()), select("#", c:GetChildren()),
-            select("#", c:GetRegions()), tostring(okp and p1)))
-        if tag == "" then
-            for j, k in ipairs({ c:GetChildren() }) do
-                ns:Print(string.format("      sub %d %s size=%sx%s alpha=%s eff=%s shown=%s", j,
-                    tostring((k.GetName and k:GetName()) or k:GetObjectType()), n(k:GetWidth()), n(k:GetHeight()),
-                    n(k:GetAlpha()), n(k:GetEffectiveAlpha()), b(k:IsShown())))
-            end
-        end
-    end
-end
-
 NP.OnEvent = onEvent   -- (diagnostics / tests)
 
 function NP:Init()

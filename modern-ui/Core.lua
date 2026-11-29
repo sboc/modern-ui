@@ -808,66 +808,11 @@ SlashCmdList["MODERNUI"] = function(msg)
         ns.Mover:Unlock()
     elseif cmd == "lock" then
         ns.Mover:Lock()
-    elseif cmd == "tracker" and ns.Tracker and ns.Tracker.Debug then
-        ns.Tracker:Debug()
-    elseif cmd == "cdm" and ns.Cooldowns and ns.Cooldowns.DebugRecast then
-        ns.Cooldowns:DebugRecast()
-    elseif cmd == "bags" and ns.MenuBars and ns.MenuBars.DebugBags then
-        ns.MenuBars:DebugBags()
-    elseif cmd == "auras" then
-        -- /mui auras [unit]: what each aura API returns for a unit (default: target)
-        local unit = (rest and rest ~= "") and rest or "target"
-        local api = C_UnitAuras
-        local function count(fn, ...)
-            if not fn then return "n/a" end
-            local n = 0
-            for i = 1, 40 do
-                local ok, a = pcall(fn, unit, i, ...)
-                if not (ok and a) then break end
-                n = i
-            end
-            return tostring(n)
-        end
-        ns:Print(string.format("auras on %s: GetAuraDataByIndex HARMFUL=%s | GetDebuffDataByIndex=%s | GetBuffDataByIndex=%s | GetAuraDataByIndex HELPFUL=%s | ns.GetAuraAt debuffs=%s",
-            unit,
-            count(api and api.GetAuraDataByIndex, "HARMFUL"),
-            count(api and api.GetDebuffDataByIndex, "HARMFUL"),
-            count(api and api.GetBuffDataByIndex, "HELPFUL"),
-            count(api and api.GetAuraDataByIndex, "HELPFUL"),
-            (function() local n = 0 for i = 1, 40 do if ns.GetAuraAt(unit, i, "HARMFUL", false) then n = i else break end end return n end)()))
-        if ns.UnitFrames and ns.UnitFrames.AuraDebug then ns.UnitFrames:AuraDebug() end
-    elseif cmd == "auratest" and ns.Auras then
-        ns.Auras.Test(rest)
     elseif cmd == "test" and ns.UnitFrames then
         ns.UnitFrames:Test(rest or "party")
-    elseif cmd == "plates" and ns.Nameplates then
-        ns.Nameplates:Debug()
-    elseif cmd == "focus" then
-        -- hover something within 4 seconds: prints the frame under the mouse and its parents
-        ns:Print("Hover the frame in question now (4 seconds)...")
-        C_Timer.After(4, function()
-            local f
-            if GetMouseFoci then f = GetMouseFoci()[1] elseif GetMouseFocus then f = GetMouseFocus() end
-            local chain = {}
-            local depth = 0
-            while f and depth < 8 do
-                chain[#chain + 1] = (f.GetName and f:GetName()) or tostring(f:GetObjectType())
-                f = f.GetParent and f:GetParent() or nil
-                depth = depth + 1
-            end
-            ns:Print("under mouse: " .. (#chain > 0 and table.concat(chain, " < ") or "nothing"))
-        end)
-    elseif cmd == "flyout" and ns.Minimap and ns.Minimap.DebugFlyout then
-        ns.Minimap:DebugFlyout()
     elseif cmd == "food" and ns.Consumables then
         ns.Consumables:Debug(rest == "all")
-    elseif cmd == "shot" and ns.ActionBars and ns.ActionBars.DebugShot then
-        ns.ActionBars:DebugShot()
-    elseif cmd == "bankslots" and ns.CustomBags and ns.CustomBags.DebugBank then
-        ns.CustomBags:DebugBank()
-    elseif cmd == "chat" and ns.Chat and ns.Chat.Debug then
-        ns.Chat:Debug()
     else
-        ns:Print("Commands: /mui (config), /mui wizard, /mui unlock, /mui lock, /mui kb (hover key binding), /mui bank (saved bank / other characters), /mui reset, /mui reload, /mui test party, /mui chat (chat diagnostics)")
+        ns:Print("Commands: /mui (config), /mui wizard, /mui unlock, /mui lock, /mui kb (hover key binding), /mui bank (saved bank / other characters), /mui reset, /mui reload, /mui test party, /mui food")
     end
 end

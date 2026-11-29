@@ -524,34 +524,6 @@ local function create()
     end
 end
 
--- /mui flyout: opens the flyout, then 5 seconds later lists every collected button's state and what is under the mouse
-function MM:DebugFlyout()
-    if not flyout then ns:Print("flyout not created") return end
-    openFlyout()
-    ns:Print("Flyout open: hover a button in it now (5 seconds)...")
-    C_Timer.After(5, function()
-        ns:Print(string.format("flyout: shown=%s strata=%s level=%d mouse=%s alpha=%.2f eff=%.2f",
-            tostring(flyout:IsShown()), flyout:GetFrameStrata(), flyout:GetFrameLevel(), tostring(flyout:IsMouseEnabled()),
-            flyout:GetAlpha(), flyout:GetEffectiveAlpha()))
-        for _, b in ipairs(collected) do
-            local par = b:GetParent()
-            ns:Print(string.format("%s: shown=%s parent=%s strata=%s level=%d mouse=%s alpha=%.2f eff=%.2f size=%dx%d prot=%s",
-                b:GetName() or "?", tostring(b:IsShown()), par and par:GetName() or tostring(par), b:GetFrameStrata(),
-                b:GetFrameLevel(), tostring(b:IsMouseEnabled()), b:GetAlpha(), b:GetEffectiveAlpha(),
-                b:GetWidth(), b:GetHeight(), tostring(b:IsProtected())))
-        end
-        local f
-        if GetMouseFoci then f = GetMouseFoci()[1] elseif GetMouseFocus then f = GetMouseFocus() end
-        local chain, depth = {}, 0
-        while f and depth < 8 do
-            chain[#chain + 1] = (f.GetName and f:GetName()) or tostring(f:GetObjectType())
-            f = f.GetParent and f:GetParent() or nil
-            depth = depth + 1
-        end
-        ns:Print("under mouse: " .. (#chain > 0 and table.concat(chain, " < ") or "nothing"))
-    end)
-end
-
 function MM:Init()
     if not ns.db.minimap.enabled then return end
     self:Start()

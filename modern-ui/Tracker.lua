@@ -29,9 +29,7 @@ local started = false
 local requestPlace
 local placing = false   -- our own re-anchoring must not trigger the re-anchor hooks
 local placeQueued, skinQueued = false, false
-local reanchors = 0   -- times Blizzard moved the tracker and we put it back (/mui tracker)
 local hooked = {}
-local checkTaint, checkDirty   -- (taint diagnostics, below)
 
 local function cfg() return ns.db.tracker end
 
@@ -147,7 +145,6 @@ end
 
 local function afterUpdate()
     requestSkin()
-    pcall(checkTaint)
 end
 
 -- (Blizzard's queued tracker updates call the frame's original Update directly, past any hook on the frame;
@@ -157,14 +154,12 @@ local function hookTrackers()
         if not hooked[t] and t.Update then
             hooked[t] = true
             hooksecurefunc(t, "Update", afterUpdate)
-            if t.MarkDirty then hooksecurefunc(t, "MarkDirty", function() pcall(checkDirty, t, "isDirty") end) end
         end
     end)
     local otf = _G.ObjectiveTrackerFrame
     if otf and not hooked[otf] and otf.Update then
         hooked[otf] = true
         hooksecurefunc(otf, "Update", afterUpdate)
-        if otf.MarkDirty then hooksecurefunc(otf, "MarkDirty", function() pcall(checkDirty, otf, "dirty") end) end
     end
 end
 
@@ -181,7 +176,6 @@ end
 local trimQueued, trimming = false, false
 local ignoreUntil = 0   -- watch list events caused by our own changes are not the player's doing
 local lastLimit = 0
-local lastTrim          -- what the last pass did (/mui tracker)
 
 local function limitMax()
     local n = cfg().maxQuests or 0
@@ -231,13 +225,12 @@ end
 local function trimQuests()
     local Q = C_QuestLog
     if not (Q and Q.GetNumQuestWatches and Q.GetQuestIDForQuestWatchIndex and Q.AddQuestWatch and Q.RemoveQuestWatch) then
-        lastTrim = "quest watch API missing"
         return
     end
     -- quest log not loaded yet: nothing can be told apart from "quest is gone"
-    if Q.GetNumQuestLogEntries and (Q.GetNumQuestLogEntries() or 0) == 0 then lastTrim = "quest log empty" return end
+    if Q.GetNumQuestLogEntries and (Q.GetNumQuestLogEntries() or 0) == 0 then return end
     local parked, pinned = charStore("parkedQuests"), charStore("pinnedQuests")
-    if not (parked and pinned) then lastTrim = "no player GUID" return end
+    if not (parked and pinned) then return end
     local max = limitMax()
 
     -- candidates: what is tracked now (in the order it was tracked), then what we parked (oldest first)
@@ -301,7 +294,6 @@ local function trimQuests()
     end
     trimming = false
     if removed + added > 0 then ignoreUntil = GetTime() + 1 end
-    lastTrim = string.format("limit=%s candidates=%d untracked=%d tracked=%d", tostring(max), #list, removed, added)
 end
 
 local function requestTrim()
@@ -310,9 +302,8 @@ local function requestTrim()
     C_Timer.After(0.2, function()
         trimQueued = false
         ns:AfterCombat("tracker_trim", function()
-            local ok, err = pcall(trimQuests)
+            pcall(trimQuests)
             trimming = false
-            if not ok then lastTrim = "error: " .. tostring(err) end
         end)
     end)
 end
@@ -341,157 +332,6 @@ local function hookRoute()
     hooksecurefunc(apr, "SetRouteProgress", function()
         if limitMax() then requestTrim() end
     end)
-end
-
--- Which fields of the tracker frames (and which globals its update reads) were last written by addon code:
--- reading one of those taints Blizzard's update, and a tainted update errors on secret auras in combat.
--- A healthy tracker lists only our own header lines (molLine), which Blizzard never reads.
-local TAINT_GLOBALS = {
-    "ShouldShowMawBuffs", "IsInJailersTower", "IsOnGroundFloorInJailersTower", "PlaySound", "SOUNDKIT",
-    "C_Scenario", "C_UnitAuras", "ObjectiveTrackerFrame", "ObjectiveTrackerManager", "ScenarioObjectiveTracker",
-    "EditModeManagerFrame", "GenerateClosure", "ipairs", "pairs", "math", "table",
-}
-local TAINT_MIXINS = {
-    "ObjectiveTrackerFrameMixin", "ObjectiveTrackerContainerMixin", "ObjectiveTrackerContainerHeaderMixin",
-    "ObjectiveTrackerModuleMixin", "ObjectiveTrackerModuleHeaderMixin", "ScenarioObjectiveTrackerMixin",
-    "EditModeSystemMixin",
-}
-
-local taintScan
-
--- Once a tracker field is written by addon code, every later tracker update that reads it runs tainted and errors
--- on secret auras in combat (ShouldShowMawBuffs). Checked after each tracker update until the first hit, which is
--- kept with the fields and the stack of the update that found them (/mui tracker, ModernUIDB.trackerTaint).
--- An addon call that makes Blizzard's tracker handlers run inside it (the quest watch / super track API fires
--- their events right away) marks the tracker dirty from tainted code: the queued update then runs tainted. Caught
--- on the dirty flag with the stack that leads to it, addon call included.
--- The other way in: Edit Mode's layout apply (on level up: PLAYER_SPECIALIZATION_CHANGED) running tainted as a
--- whole; it ends with a tracker update. Its fields written tainted show that, and after which step.
-local taintFound = {}
-
-local function record(key, fields)
-    if taintFound[key] or #fields == 0 then return end
-    taintFound[key] = { time = date("%H:%M:%S"), combat = InCombatLockdown(), fields = fields,
-                        stack = debugstack(2, 40, 0) }
-end
-
-function checkTaint()
-    if taintFound.tracker then return end
-    record("tracker", taintScan(true))
-end
-
-function checkDirty(t, key)
-    if taintFound.dirty then return end
-    local ok, secure, who = pcall(issecurevariable, t, key)
-    if not ok or secure then return end
-    local okName, name = pcall(t.GetName, t)
-    record("dirty", { tostring(okName and name or t) .. "." .. key .. " <- " .. tostring(who) })
-end
-
--- The quest sections read Blizzard's QuestCache object of every watched quest (quest:GetID(), quest.isTask, ...).
--- An object created or refreshed inside addon code keeps addon-written fields for the session, and every later
--- tracker update that reads them runs tainted. Checked after each QuestCache:Get, so the stack names the call.
-local QUEST_FIELDS = { "questID", "hasQuestLogInfo", "isTask", "isBounty", "title" }
-local function checkQuest(cache, id)
-    if taintFound.questCache then return end
-    local q = type(cache.objects) == "table" and cache.objects[id]
-    if type(q) ~= "table" then return end
-    local out = {}
-    for _, k in ipairs(QUEST_FIELDS) do
-        local ok, secure, who = pcall(issecurevariable, q, k)
-        if ok and not secure then out[#out + 1] = "quest " .. tostring(id) .. "." .. k .. " <- " .. tostring(who) end
-    end
-    record("questCache", out)
-end
-
-local function checkEditMode()
-    local emf = _G.EditModeManagerFrame
-    if taintFound.editMode or type(emf) ~= "table" then return end
-    local out = {}
-    for k in pairs(emf) do
-        if type(k) == "string" then
-            local ok, secure, who = pcall(issecurevariable, emf, k)
-            if ok and not secure then out[#out + 1] = "EditModeManagerFrame." .. k .. " <- " .. tostring(who) end
-        end
-    end
-    record("editMode", out)
-end
-
-function taintScan(skipOwn)
-    local out = {}
-    local function check(label, t, k)
-        -- our own markers (header.molLine, ...) are never read by Blizzard
-        if skipOwn and (k:find("^mol") or k:find("^mui")) then return end
-        local ok, secure, who = pcall(issecurevariable, t, k)
-        if ok and not secure then out[#out + 1] = label .. " <- " .. tostring(who) end
-    end
-    local function scan(label, t)
-        if type(t) ~= "table" then return end
-        for k in pairs(t) do
-            if type(k) == "string" then check(label .. "." .. k, t, k) end
-        end
-    end
-    for _, name in ipairs(TAINT_GLOBALS) do check(name, _G, name) end
-    for _, name in ipairs(TAINT_MIXINS) do
-        check(name, _G, name)
-        scan(name, _G[name])
-    end
-    local function frame(label, f)
-        if type(f) ~= "table" then return end
-        scan(label, f)
-        scan(label .. ".Header", f.Header)
-        scan(label .. ".Header.MinimizeButton", type(f.Header) == "table" and f.Header.MinimizeButton or nil)
-    end
-    frame("ObjectiveTrackerFrame", _G.ObjectiveTrackerFrame)
-    eachTracker(function(t)
-        local ok, name = pcall(t.GetName, t)
-        frame(ok and name or tostring(t), t)
-    end)
-    return out
-end
-
-function TR:Debug()
-    self:DebugPlacement()
-    local scan = taintScan()
-    cfg().taintScan = nil   -- (an earlier build kept the list in the settings)
-    ns:Print("addon-written tracker fields: " .. #scan)
-    for i = 1, math.min(#scan, 40) do ns:Print("  " .. scan[i]) end
-    for _, key in ipairs({ "questCache", "dirty", "tracker", "editMode" }) do
-        local t = taintFound[key]
-        if t then
-            ns:Print(key .. " first tainted at " .. t.time .. (t.combat and " (in combat)" or "") .. ":")
-            for _, l in ipairs(t.fields) do ns:Print("  " .. l) end
-            ns:Print("stack:")
-            for l in t.stack:gmatch("[^\n]+") do ns:Print("  " .. l) end
-        end
-    end
-    local apr = _G.APR
-    ns:Print(string.format("limit=%s APR=%s route=%s PlayerID=%s hooked=%s",
-        tostring(limitMax()), tostring(apr ~= nil), tostring(apr and apr.ActiveRoute), tostring(apr and apr.PlayerID),
-        tostring(aprHooked)))
-    ns:Print("re-anchored after Blizzard moved it: " .. reanchors .. " times")
-    local prog = apr and _G.APRData and _G.APRData[apr.PlayerID]
-    ns:Print("step index: " .. tostring(prog and apr.ActiveRoute and prog[apr.ActiveRoute]))
-    ns:Print(string.format("watch API: %s / %s, watches=%s",
-        tostring(C_QuestLog and C_QuestLog.GetNumQuestWatches ~= nil),
-        tostring(C_QuestLog and C_QuestLog.GetQuestIDForQuestWatchIndex ~= nil),
-        tostring(C_QuestLog and C_QuestLog.GetNumQuestWatches and C_QuestLog.GetNumQuestWatches())))
-    local ok, ranks = pcall(routeRanks)
-    if not ok then ns:Print("routeRanks error: " .. tostring(ranks)) return end
-    local n = 0
-    for _ in pairs(ranks or {}) do n = n + 1 end
-    ns:Print("route quests ahead: " .. n)
-    local pinned, parked = charStore("pinnedQuests") or {}, charStore("parkedQuests") or {}
-    local function line(label, id)
-        ns:Print(string.format("  %s: %s (%s) route step %s%s", label, tostring(id),
-            tostring(id and C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(id)),
-            tostring(ranks and id and ranks[id]), pinned[id] and " pinned" or ""))
-    end
-    for i = 1, (C_QuestLog and C_QuestLog.GetNumQuestWatches and C_QuestLog.GetNumQuestWatches() or 0) do
-        line("watch " .. i, C_QuestLog.GetQuestIDForQuestWatchIndex(i))
-    end
-    for id in pairs(parked) do line("parked", id) end
-    ns:Print("last limit pass: " .. tostring(lastTrim))
 end
 
 local function applyLimit()
@@ -658,43 +498,6 @@ end
 
 function TR:RequestPlace() requestPlace() end
 
--- where the tracker is and why; also kept in the saved variables (ModernUIDB.trackerDebug), readable after /reload
-function TR:DebugPlacement()
-    local out = {}
-    local function add(...) local t = {} for i = 1, select("#", ...) do t[i] = tostring((select(i, ...))) end out[#out + 1] = table.concat(t, " ") end
-    local f = _G.ObjectiveTrackerFrame
-    local function frame(label, fr)
-        if not fr then add(label, "none") return end
-        local ok, l, r, b, t = pcall(function() return fr:GetLeft(), fr:GetRight(), fr:GetBottom(), fr:GetTop() end)
-        add(label, fr:GetName() or "anon", "shown", fr:IsShown(), "lrbt", l, r, b, t, "eff", fr:GetEffectiveScale(), "strata", fr:GetFrameStrata(), fr:GetFrameLevel(), "clamped", fr:IsClampedToScreen())
-    end
-    add("UIParent", UIParent:GetWidth(), UIParent:GetHeight(), "eff", UIParent:GetEffectiveScale(), "aspect", ns.AspectLabel())
-    add("cfg attach", cfg().attach, "height", cfg().height, "scale", cfg().scale, "general", ns.db.general.scale)
-    frame("tracker", f)
-    if f then
-        for i = 1, f:GetNumPoints() do
-            local p, rel, rp, x, y = f:GetPoint(i)
-            add("  point", i, p, rel and (rel.GetName and rel:GetName() or "anon"), rp, x, y)
-        end
-    end
-    local rel, point, relPoint, x, y = anchorTarget()
-    add("wanted", rel and (rel:GetName() or "anon"), point, relPoint, x, y, "rel is holder", rel == holder)
-    frame("holder", holder)
-    frame("chat right", ns.Chat and ns.Chat.GetRightPanel and ns.Chat:GetRightPanel())
-    frame("minimap", ns.Minimap and ns.Minimap.GetFrame and ns.Minimap:GetFrame())
-    local state = f and aprState(f)
-    add("APR state", state ~= nil, "owns", f and state and aprOwns(f))
-    -- what the skin panel is fitted to: it reaches down to the lowest shown section
-    frame("panel", panel)
-    eachTracker(function(t)
-        local ok, name = pcall(t.GetName, t)
-        add("  section", ok and name or tostring(t), "shown", t:IsShown(), "h", t:GetHeight(), "b", t:GetBottom(),
-            "contents", t.contentsHeight, "state", t.state, "hasContents", t.hasContents)
-    end)
-    for _, line in ipairs(out) do ns:Print(line) end
-    ModernUIDB.trackerDebug = out
-end
-
 -- width of the tracker as drawn (its skin panel included), in UIParent units
 function TR:GetVisualWidth()
     local f = _G.ObjectiveTrackerFrame
@@ -730,15 +533,7 @@ function TR:Start()
         panel.borders = UI.AddBorder(panel.borderFrame, 1, 0, 0, 0, 1, "BORDER")
         panel:Hide()
         if f.ApplySystemAnchor then hooksecurefunc(f, "ApplySystemAnchor", requestPlace) end
-        ModernUIDB.trackerTaint = taintFound   -- only this session's
-        local emf = _G.EditModeManagerFrame
-        if emf and emf.UpdateLayoutInfo then
-            hooksecurefunc(emf, "UpdateLayoutInfo", function() pcall(checkEditMode) end)
-        end
-        local qc = _G.QuestCache
-        if type(qc) == "table" and type(qc.Get) == "function" then
-            hooksecurefunc(qc, "Get", function(cache, id) pcall(checkQuest, cache, id) end)
-        end
+        ModernUIDB.trackerTaint, ModernUIDB.trackerDebug = nil, nil   -- left by the removed /mui tracker diagnostics
         -- Blizzard re-anchors the tracker to its default spot (under the old minimap) from several
         -- code paths (its own layout runs on every tracker update, e.g. each looted item): put it back
         -- right away. Waiting for the next frame drew it one frame at Blizzard's spot = flicker. In combat
@@ -747,7 +542,6 @@ function TR:Start()
             if type(f[m]) == "function" then
                 pcall(hooksecurefunc, f, m, function()
                     if started and not placing and cfg().enabled then
-                        reanchors = reanchors + 1
                         xpcall(place, geterrorhandler())
                     end
                 end)

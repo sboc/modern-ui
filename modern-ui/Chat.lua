@@ -920,35 +920,6 @@ function CH:GetRightPanel()
     if combatPanel and combatPanel:IsShown() then return combatPanel end
 end
 
-function CH:Debug()
-    local cf, cl = _G.ChatFrame1, _G.ChatFrame2
-    local counts = {}
-    for _, e in ipairs(buffer) do counts[e.cat] = (counts[e.cat] or 0) + 1 end
-    local cs = {}
-    for k, v in pairs(counts) do cs[#cs + 1] = k .. "=" .. v end
-    ns:Print(string.format("chat: custom=%s panel=%s smf=%s hooked=%s tab=%s/%s", tostring(cfg().custom),
-        tostring(panel and panel:IsShown()), tostring(smf ~= nil), tostring(hooked), currentTab, rightTab))
-    ns:Print(string.format("chat: hook calls=%d shown=%d errors=%d | buffer=%d (%s) | left lines=%s right lines=%s blizzard lines=%s",
-        stats.hook, stats.shown, stats.errors, #buffer, table.concat(cs, " "),
-        tostring(smf and smf:GetNumMessages()), tostring(smf2 and smf2:GetNumMessages()),
-        tostring(cf and cf.GetNumMessages and cf:GetNumMessages())))
-    ns:Print(string.format("chat: own combat log lines=%s hooked=%s hook calls=%d", tostring(cmf and cmf:GetNumMessages()),
-        tostring(combatHooked), combatCalls))
-    -- which link of the chain fails: Blizzard's combat log addon, the frame it writes to, its active filter
-    local isLoaded = (C_AddOns and C_AddOns.IsAddOnLoaded) or _G.IsAddOnLoaded
-    local f = _G.Blizzard_CombatLog_Filters
-    local filter = f and f.filters and f.currentFilter and f.filters[f.currentFilter]
-    ns:Print(string.format("chat: Blizzard_CombatLog loaded=%s writesToChatFrame2=%s filter=%s",
-        tostring(isLoaded and isLoaded("Blizzard_CombatLog")), tostring(_G.COMBATLOG == cl),
-        tostring(filter and filter.name)))
-    if cl then
-        local ok, p, rel = pcall(cl.GetPoint, cl, 1)
-        ns:Print(string.format("chat: combat log shown=%s alpha=%s anchoredToPanel=%s lines=%s",
-            tostring(cl:IsShown()), tostring(cl:GetAlpha()), tostring(ok and rel == combatPanel),
-            tostring(cl.GetNumMessages and cl:GetNumMessages())))
-    end
-end
-
 local function requestPlace()
     if placeQueued then return end
     placeQueued = true
