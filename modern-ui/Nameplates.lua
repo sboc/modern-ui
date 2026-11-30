@@ -805,6 +805,53 @@ local function recheckAll()
     end
 end
 
+-- Safety net: in very crowded places (Thunder Bluff) a few friendly player plates were left showing Blizzard's
+-- name-only plate. Every half second each plate is checked against what the take-over should have left, and a
+-- plate that lost it is taken over again. Which check failed is printed once per kind per session, so the root
+-- cause can be found (temporary).
+local reported = {}
+local function plateFault(plate, unit)
+    local f = active[unit]
+    if not f then return "no frame for the unit" end
+    if f ~= plate.molFrame then return "unit's frame is on another plate" end
+    if not f:IsShown() then
+        local ok, dead = pcall(UnitIsDead, unit)   -- (a dead enemy's frame is hidden on purpose)
+        if not (ok and not secret(dead) and dead and not f.friendly) then return "frame hidden" end
+    end
+    local uf = plate.UnitFrame
+    if uf and not owned[uf] then return "new Blizzard UnitFrame" end
+    if uf then
+        local a = uf:GetAlpha()
+        if not secret(a) and a > 0 then return "Blizzard UnitFrame alpha reset" end
+        local name = uf.name
+        if name and name:IsVisible() then
+            local e = name:GetEffectiveAlpha()
+            if not secret(e) and e > 0 then return "Blizzard name ignores the UnitFrame alpha" end
+        end
+    end
+end
+
+local function audit()
+    if not (C_NamePlate and C_NamePlate.GetNamePlates) then return end
+    for _, plate in ipairs(C_NamePlate.GetNamePlates()) do
+        local unit = plate.namePlateUnitToken or (plate.UnitFrame and plate.UnitFrame.unit)
+        if unit and not secret(unit) and not (plate.IsForbidden and plate:IsForbidden())
+            and (cfg().skinFriendly or isEnemy(unit)) then
+            local ok, fault = pcall(plateFault, plate, unit)
+            if ok and fault then
+                if not reported[fault] then
+                    reported[fault] = true
+                    local n = UnitName(unit)
+                    ns:Print(("Nameplates: re-skinned %s (%s)"):format((not secret(n) and n) or unit, fault))
+                end
+                local name = plate.UnitFrame and plate.UnitFrame.name
+                if name and name.SetIgnoreParentAlpha then pcall(name.SetIgnoreParentAlpha, name, false) end
+                onAdded(unit)
+            end
+        end
+    end
+end
+
 ----------------------------------------------------------------------
 -- Events
 ----------------------------------------------------------------------
@@ -871,12 +918,17 @@ function NP:Start()
     pcall(ev.RegisterUnitEvent, ev, "UNIT_POWER_UPDATE", "player")
     pcall(ev.RegisterUnitEvent, ev, "UNIT_MAXPOWER", "player")
     pcall(ev.RegisterEvent, ev, "UNIT_COMBO_POINTS")   -- (older clients)
-    local acc = 0
+    local acc, auditAcc = 0, 0
     ev:SetScript("OnUpdate", function(_, dt)
         acc = acc + dt
         if acc < 0.1 then return end
+        auditAcc = auditAcc + acc
         acc = 0
         for _, f in pairs(active) do pcall(applyBorderSize, f) end
+        if auditAcc >= 0.5 then
+            auditAcc = 0
+            pcall(audit)
+        end
     end)
     -- plates that exist already (reload)
     if C_NamePlate and C_NamePlate.GetNamePlates then
