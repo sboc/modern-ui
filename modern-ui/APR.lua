@@ -202,9 +202,56 @@ local function refresh(force)
     end)
 end
 
+-- Escort quests. APR routes flag escort pickups NoAutoAccept, so APR stops at the quest text even with its
+-- auto accept on (the escort starts the moment it is accepted). With our option on, and APR's own auto
+-- accept on, we accept the quest the step picks up when the step's notes say it is an escort. Shift / Ctrl /
+-- Alt held while the quest opens still stops it, as it does APR's own auto accept.
+local function isEscortStep(step)
+    local function has(v)
+        if type(v) == "string" then return v:find("ESCORT", 1, true) ~= nil end
+        if type(v) == "table" then
+            for _, s in ipairs(v) do if has(s) then return true end end
+        end
+        return false
+    end
+    return has(step.Note) or has(step.ExtraLineText) or has(step.ExtraLineText2)
+end
+
+local function currentStep()
+    local data = _G.APRData and APR.PlayerID and _G.APRData[APR.PlayerID]
+    local index = data and APR.ActiveRoute and data[APR.ActiveRoute]
+    if not index or type(APR.GetStep) ~= "function" then return nil end
+    return (APR:GetStep(index))
+end
+
+local function stepPicksUp(step, questID)
+    if type(step.PickUp) ~= "table" then return false end
+    for _, id in ipairs(step.PickUp) do if id == questID then return true end end
+    return false
+end
+
+local function acceptEscort()
+    local c = cfg()
+    if not (c and c.aprEscortAccept) or IsModifierKeyDown() then return end
+    local profile = APR.GetSettingsProfile and APR:GetSettingsProfile()
+    if not (profile and profile.enableAddon and (profile.autoAccept or profile.autoAcceptQuestRoute)) then return end
+    local questID = GetQuestID()
+    if not questID or questID == 0 then return end
+    local step = currentStep()
+    if not (step and step.NoAutoAccept and stepPicksUp(step, questID) and isEscortStep(step)) then return end
+    AcceptQuest()
+end
+
 function AP:Init()
     APR = _G.APR
     if not APR then return end
+    -- same short wait as APR's own accept, so the quest frame has its quest
+    ns:On("QUEST_DETAIL", function()
+        local questID = GetQuestID()
+        C_Timer.After(0.2, function()
+            if GetQuestID() == questID then pcall(acceptEscort) end
+        end)
+    end)
     -- the arrow is kept in place whether or not the guide panels are skinned
     ns:On("PLAYER_ENTERING_WORLD", function() C_Timer.After(0, function() installArrow(); applyArrow() end) end)
     pcall(installArrow)

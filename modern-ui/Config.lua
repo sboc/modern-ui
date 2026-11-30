@@ -458,6 +458,7 @@ local function trackerOptions()
         Range("tracker.bgAlpha", "Background opacity", 0, 1, 0.05, pct),
         Check("tracker.borders", "Draw a border around the panel"),
         Check("tracker.aprSkin", "Skin Azeroth Pilot Reloaded's guide panels the same way (turning it off needs a /reload)"),
+        Check("tracker.aprEscortAccept", "Auto accept APR escort quests (needs APR's auto accept; hold Shift to skip)"),
         Text("Max quests: the rest are untracked and come back when a slot frees up, the route reaches them, or the limit is set to 0. Quests you track by hand stay. Height: when attached, how far the tracker reaches above the chat window (with the minimap above it, the tracker starts right under the minimap instead)."),
         Range("tracker.maxQuests", "Max quests tracked (0 = all)", 0, 25, 1),
         Range("tracker.fontSize", "Objective text size (0 = leave as is)", 0, 24, 1),

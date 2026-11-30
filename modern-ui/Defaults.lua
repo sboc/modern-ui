@@ -119,6 +119,7 @@ ns.defaults = {
         borders = true, fontSize = 0, overrideHeight = false, height = 500,
         maxQuests = 0,   -- 0 = no limit; over the limit quests are untracked and remembered (Tracker.lua)
         aprSkin = true,   -- also skin Azeroth Pilot Reloaded's guide panels like the tracker (when installed)
+        aprEscortAccept = true,   -- accept the escort quests APR's routes leave for manual accept (APR.lua)
     },
     databars = {
         hideBlizzard = true,
