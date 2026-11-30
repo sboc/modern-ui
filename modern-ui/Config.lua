@@ -495,7 +495,7 @@ local function tooltipOptions()
         Check("tooltip.className", "Class / reaction colored name line on unit tooltips"),
         Check("tooltip.classBar", "Class / reaction colored health bar on unit tooltips"),
         Check("tooltip.perMana", "Damage / healing per mana (DPM / HPM) on spell tooltips"),
-        Check("tooltip.expected", "Expected damage / healing per second on spell tooltips: cast time (at least the 1.5 sec global cooldown), crit and hit"),
+        Check("tooltip.expected", "Expected damage / healing per second on spell tooltips: per cast time (at least the 1.5 sec global cooldown), or over the duration for spells with damage / healing over time; crit and hit"),
         Check("tooltip.spellID", "Spell ID on spell tooltips (spellbook, action bars)"),
         Check("tooltip.bankReagents", "Crafting windows: items show how many each character has in the bank (as of their last banker visit)"),
         Check("tooltip.bankAlways", "Bank counts on every item tooltip (bags, links, loot), not only in crafting windows"),

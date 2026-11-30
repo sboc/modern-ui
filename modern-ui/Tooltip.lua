@@ -284,10 +284,17 @@ local function castSeconds(tooltip, data, spellID, desc)
 end
 
 -- Expected damage / healing per second with your stats: the description already counts spell power (and the
--- client's spell modifiers), so this adds crit (x1.5, periodic ticks included) and, for damage, hit against your target's
--- level (your own level without one). The direct part counts per second of cast time, the periodic part per second
--- of its duration (Curse of Agony: 639 over 24 sec is ~27 a second).
+-- client's spell modifiers), so this adds crit (x1.5) and, for damage, hit against your target's level (your own
+-- level without one). Periodic ticks crit too, on WoW Forever as on retail.
+-- A spell without a periodic part counts per second of cast time. A spell with one (channels included) counts its
+-- whole amount over the periodic duration, the sustained rate of keeping it up: Curse of Agony 639 over 24 sec is
+-- ~27 a second, Immolate 279 + 510 over 15 sec is ~53 (recasting it sooner would only refresh the periodic part).
 local SCHOOLS = { holy = 2, fire = 3, nature = 4, frost = 5, shadow = 6, arcane = 7 }
+
+-- amount per second, crit included
+local function perSecond(total, periodic, crit, secs, dur)
+    return total * (1 + crit * 0.5) / ((periodic > 0) and math.max(dur, secs) or secs)
+end
 
 local function stat(fn, ...)
     local f = _G[fn]
@@ -315,12 +322,12 @@ local function expected(desc, amounts, secs, channel)
     for w in desc:lower():gmatch("(%a+) damage") do school = school or SCHOOLS[w] end
     if damage > 0 and school then
         local crit, hit = stat("GetSpellCritChance", school) / 100, hitChance()
-        dmg = hit * (1 + crit * 0.5) * ((damage - dotDamage) / secs + dotDamage / dur)
+        dmg = hit * perSecond(damage, dotDamage, crit, secs, dur)
         info = ("%.1f%% crit, %d%% hit"):format(crit * 100, hit * 100 + 0.5)
     end
     if healing > 0 then
         local crit = math.max(stat("GetSpellCritChance", 2), stat("GetSpellCritChance", 4)) / 100
-        heal = (1 + crit * 0.5) * ((healing - dotHealing) / secs + dotHealing / dur)
+        heal = perSecond(healing, dotHealing, crit, secs, dur)
         info = info or ("%.1f%% crit"):format(crit * 100)
     end
     return dmg, heal, info
