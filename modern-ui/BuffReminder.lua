@@ -357,7 +357,7 @@ local function refresh()
     for _, e in ipairs(resolve()) do list[#list + 1] = e end
     for _, e in ipairs(resolveCustom()) do list[#list + 1] = e end
     if not c.enabled or UnitAffectingCombat("player") or aurasRestricted() or UnitIsDeadOrGhost("player")
-       or (IsResting and IsResting()) or fishing() then
+       or (IsResting and IsResting()) or UnitOnTaxi("player") or fishing() then
         frame:Hide()
         return
     end
@@ -479,7 +479,8 @@ local function build()
     end)
     for _, e in ipairs({ "GROUP_ROSTER_UPDATE", "PLAYER_ENTERING_WORLD", "SPELLS_CHANGED",
                          "PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED", "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST",
-                         "PLAYER_UPDATE_RESTING", "ENCOUNTER_START", "ENCOUNTER_END" }) do
+                         "PLAYER_UPDATE_RESTING", "ENCOUNTER_START", "ENCOUNTER_END",
+                         "PLAYER_CONTROL_LOST", "PLAYER_CONTROL_GAINED" }) do
         ns:On(e, refresh)
     end
     ns:On("UNIT_SPELLCAST_CHANNEL_START", function(_, unit) if unit == "player" then refresh() end end)
